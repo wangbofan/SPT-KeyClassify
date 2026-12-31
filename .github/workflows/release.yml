@@ -39,11 +39,13 @@ jobs:
           git worktree add --detach "$RUNNER_TEMP/assets" release-assets
 
       - name: Create or update GitHub Release
+        id: release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.release_tag.outputs.tag }}
         run: |
           set -euo pipefail
+          exec > >(tee "$RUNNER_TEMP/release.log") 2>&1
           VERSION="${TAG#v}"
           mapfile -t files < <(
             find "$RUNNER_TEMP/assets" -maxdepth 1 -type f \
@@ -68,3 +70,21 @@ jobs:
               gh release create "$TAG" "${files[@]}" --title "$TAG" --generate-notes --verify-tag
             fi
           fi
+
+      - name: Publish debug log
+        if: always()
+        run: |
+          set -euo pipefail
+          {
+            echo "ref_type=${GITHUB_REF_TYPE} ref_name=${GITHUB_REF_NAME} sha=${GITHUB_SHA}"
+            echo "resolved_tag=${{ steps.release_tag.outputs.tag }}"
+            echo "--- git describe: $(git describe --tags --abbrev=0 2>&1 || true)"
+            echo "--- tags:"; git tag -l | tail -20
+            echo "--- release.log:"
+            cat "$RUNNER_TEMP/release.log" 2>/dev/null || echo "(no release.log)"
+          } > release-status.log
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f release-status.log
+          git commit -q -m "debug release status" || true
+          git push origin HEAD:release-status --force

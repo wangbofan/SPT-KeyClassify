@@ -44,7 +44,6 @@ jobs:
           TAG: ${{ steps.release_tag.outputs.tag }}
         run: |
           set -euo pipefail
-          exec > >(tee "$RUNNER_TEMP/release.log") 2>&1
           VERSION="${TAG#v}"
           mapfile -t files < <(
             find "$RUNNER_TEMP/assets" -maxdepth 1 -type f \
@@ -59,6 +58,11 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "Release ${TAG} already exists, uploading assets"
             gh release upload "$TAG" "${files[@]}" --clobber
+            # Deleting a tag turns its release into a draft; re-pushing the tag does not publish it again.
+            if [ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = "true" ]; then
+              echo "Release ${TAG} is a draft, publishing it"
+              gh release edit "$TAG" --draft=false
+            fi
           else
             echo "Creating release ${TAG}"
             NOTES="release-notes/${TAG}.md"
@@ -69,26 +73,3 @@ jobs:
               gh release create "$TAG" "${files[@]}" --title "$TAG" --generate-notes --verify-tag
             fi
           fi
-
-      - name: Publish debug log
-        if: always()
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.release_tag.outputs.tag }}
-        run: |
-          set -uo pipefail
-          {
-            echo "ref_type=${GITHUB_REF_TYPE} ref_name=${GITHUB_REF_NAME} sha=${GITHUB_SHA}"
-            echo "resolved_tag=${TAG}"
-            echo "--- release.log:"
-            cat "$RUNNER_TEMP/release.log" 2>/dev/null || echo "(no release.log)"
-            echo "--- gh release view:"
-            gh release view "$TAG" 2>&1 | head -25 || true
-            echo "--- releases (authenticated view):"
-            gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=20" --jq '.[] | "\(.tag_name) draft=\(.draft) published=\(.published_at) assets=\([.assets[].name]|join(","))"' 2>&1 || true
-          } > release-status.log
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -f release-status.log
-          git commit -q -m "debug release status" || true
-          git push origin HEAD:release-status --force

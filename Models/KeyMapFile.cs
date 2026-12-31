@@ -36,16 +36,26 @@ public sealed class KeyMap
     public string CategoryId { get; set; } = string.Empty;
 
     /// <summary>
-    ///     Sort order inside the parent category, as a numeric string ("101" comes after "100").
+    ///     Sort order inside the parent category, as a numeric string ("120030" comes after the vanilla
+    ///     "120010"/"120020" key sub categories).
     /// </summary>
     [JsonPropertyName("order")]
-    public string Order { get; set; } = "100";
+    public string Order { get; set; } = "120030";
 
     /// <summary>
     ///     Icon shown next to the category. Falls back to the mechanical key icon when empty.
     /// </summary>
     [JsonPropertyName("icon")]
     public string Icon { get; set; } = string.Empty;
+
+    /// <summary>
+    ///     Flea market level lock of the generated category (SPT 5.0 handbook categories carry
+    ///     "RagfairLevelToTrade"). Vanilla locks mechanical keys at 25 and electronic keys at 30; the
+    ///     generated data uses the highest level of the source categories so nothing unlocks earlier than
+    ///     before. null or 0 means "no category lock".
+    /// </summary>
+    [JsonPropertyName("ragfairLevelToTrade")]
+    public int? RagfairLevelToTrade { get; set; }
 
     /// <summary>
     ///     Locale keys that carry this map's name in the game files, first match wins. "Customs" and "bigmap"

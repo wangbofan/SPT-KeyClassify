@@ -24,11 +24,16 @@ public sealed class KeyClassifier(
 
     private const string KeysCategoryId = "5b47574386f77428ca22b342";
 
-    private const string DefaultIcon = "/files/handbook/icon_keys_mechanic.png";
+    // SPT 5.0 (EFT 1.3.5.1) replaced the old icon_keys_mechanic.png with hashed icons; this is the
+    // "Mechanical keys" category icon, also used for the "Unknown" category.
+    private const string DefaultIcon = "/files/handbook/6ae9bf155eda0052a103ddf6.png";
+
+    // Vanilla key sub categories use 6-digit orders below Keys ("120010" electronic, "120020" mechanical).
+    private const string DefaultOrder = "120030";
 
     private const string FallbackNameFormat = "【{map}】{name}";
 
-    private const string FallbackDescriptionHeader = "<color=#00cccc><b>{map}</b></color>";
+    private const string FallbackDescriptionHeader = "<b>{map}</b>";
 
     private const string NamePlaceholder = "{name}";
 
@@ -69,6 +74,13 @@ public sealed class KeyClassifier(
             parentCategoryId = KeysCategoryId;
         }
 
+        // In SPT 5.0 the game ships its own per-map sub categories below "Mechanical keys" and "Electronic keys",
+        // so a keycard's ParentId is no longer the electronic root itself but one of its children. Collect the whole
+        // subtree to tell keycards apart and to clean up everything that is left empty after re-parenting.
+        var mechanicalCategoryId = NormalizeCategoryId(config.MechanicalCategoryId);
+        var electronicCategoryId = NormalizeCategoryId(config.ElectronicCategoryId);
+        var electronicCategoryIds = CollectSubtree(categoriesById, electronicCategoryId);
+
         var maps = SelectMaps(keyMapFile);
         if (maps.Count == 0)
         {
@@ -92,7 +104,7 @@ public sealed class KeyClassifier(
 
             seenItems.Add(templateId);
 
-            if (!config.IncludeKeycards && IsKeycard(item, config))
+            if (!config.IncludeKeycards && IsKeycard(item, electronicCategoryIds))
             {
                 skippedKeycards++;
                 continue;
@@ -119,17 +131,15 @@ public sealed class KeyClassifier(
             usedMaps.Add(map);
 
             var icon = string.IsNullOrWhiteSpace(map.Icon) ? DefaultIcon : map.Icon;
-            var order = string.IsNullOrWhiteSpace(map.Order) ? "100" : map.Order;
+            var order = string.IsNullOrWhiteSpace(map.Order) ? DefaultOrder : map.Order;
 
             if (categoriesById.TryGetValue(map.CategoryId, out var existing))
             {
                 existing.ParentId = new MongoId(parentCategoryId);
                 existing.Icon = icon;
                 existing.Order = order;
-                if (!string.IsNullOrEmpty(config.CategoryColor))
-                {
-                    existing.Color = config.CategoryColor;
-                }
+                existing.RagfairLevelToTrade = map.RagfairLevelToTrade;
+                existing.Color = string.Empty;
 
                 refreshed++;
                 continue;
@@ -140,8 +150,9 @@ public sealed class KeyClassifier(
                 Id = new MongoId(map.CategoryId),
                 ParentId = new MongoId(parentCategoryId),
                 Icon = icon,
-                Color = config.CategoryColor ?? string.Empty,
+                Color = string.Empty,
                 Order = order,
+                RagfairLevelToTrade = map.RagfairLevelToTrade,
             };
 
             categories.Add(category);
@@ -164,27 +175,13 @@ public sealed class KeyClassifier(
         var removed = 0;
         if (config.RemoveEmptiedOriginalCategories)
         {
-            foreach (var sourceCategoryId in new[] { NormalizeCategoryId(config.MechanicalCategoryId), NormalizeCategoryId(config.ElectronicCategoryId) })
-            {
-                if (sourceCategoryId is null || string.Equals(sourceCategoryId, parentCategoryId, StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
-
-                if (!categoriesById.TryGetValue(sourceCategoryId, out var sourceCategory))
-                {
-                    continue;
-                }
-
-                if (items.Any(item => string.Equals(item.ParentId.ToString(), sourceCategoryId, StringComparison.OrdinalIgnoreCase)))
-                {
-                    continue;
-                }
-
-                categories.Remove(sourceCategory);
-                categoriesById.Remove(sourceCategoryId);
-                removed++;
-            }
+            removed = RemoveEmptiedOriginalCategories(
+                categories,
+                items,
+                categoriesById,
+                parentCategoryId,
+                [mechanicalCategoryId, electronicCategoryId],
+                usedMaps);
         }
 
         AddLocaleDecorations(usedMaps, assignments, nameFormat, descriptionHeader, config.AddDescriptionHeader);
@@ -316,10 +313,112 @@ public sealed class KeyClassifier(
         return mapByItem;
     }
 
-    private static bool IsKeycard(HandbookItem item, ModConfig config)
+    private static bool IsKeycard(HandbookItem item, HashSet<string> electronicCategoryIds)
     {
-        var electronicCategoryId = NormalizeCategoryId(config.ElectronicCategoryId);
-        return electronicCategoryId is not null && string.Equals(item.ParentId.ToString(), electronicCategoryId, StringComparison.OrdinalIgnoreCase);
+        return electronicCategoryIds.Count > 0 && electronicCategoryIds.Contains(item.ParentId.ToString());
+    }
+
+    /// <summary>
+    ///     Collects a category and all of its descendants (by ParentId) from the handbook.
+    /// </summary>
+    private static HashSet<string> CollectSubtree(Dictionary<string, HandbookCategory> categoriesById, string? rootId)
+    {
+        var result = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (rootId is null || !categoriesById.ContainsKey(rootId))
+        {
+            return result;
+        }
+
+        var queue = new Queue<string>();
+        result.Add(rootId);
+        queue.Enqueue(rootId);
+
+        while (queue.Count > 0)
+        {
+            var current = queue.Dequeue();
+            foreach (var category in categoriesById.Values)
+            {
+                if (category?.ParentId is not { } parentId || !string.Equals(parentId.ToString(), current, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                var categoryId = category.Id.ToString();
+                if (result.Add(categoryId))
+                {
+                    queue.Enqueue(categoryId);
+                }
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    ///     Removes the original "Mechanical keys" / "Electronic keys" categories once nothing is left in them.
+    ///     SPT 5.0 nests the game's own per-map sub categories below those two, so every emptied descendant is
+    ///     removed as well (bottom-up), while categories that still hold items (e.g. keycards when
+    ///     includeKeycards is false) and the generated map categories are kept.
+    /// </summary>
+    private static int RemoveEmptiedOriginalCategories(
+        List<HandbookCategory> categories,
+        List<HandbookItem> items,
+        Dictionary<string, HandbookCategory> categoriesById,
+        string parentCategoryId,
+        string?[] sourceRootIds,
+        List<KeyMap> generatedMaps)
+    {
+        var generatedCategoryIds = new HashSet<string>(generatedMaps.Select(map => map.CategoryId), StringComparer.OrdinalIgnoreCase);
+        var candidates = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var sourceRootId in sourceRootIds)
+        {
+            if (sourceRootId is null || string.Equals(sourceRootId, parentCategoryId, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            foreach (var categoryId in CollectSubtree(categoriesById, sourceRootId))
+            {
+                candidates.Add(categoryId);
+            }
+        }
+
+        candidates.ExceptWith(generatedCategoryIds);
+        candidates.Remove(parentCategoryId);
+
+        var removed = 0;
+        var progress = true;
+        while (progress)
+        {
+            progress = false;
+            foreach (var categoryId in candidates.ToList())
+            {
+                if (!categoriesById.TryGetValue(categoryId, out var category))
+                {
+                    candidates.Remove(categoryId);
+                    continue;
+                }
+
+                if (items.Any(item => string.Equals(item.ParentId.ToString(), categoryId, StringComparison.OrdinalIgnoreCase)))
+                {
+                    continue;
+                }
+
+                if (categories.Any(other => other is not null && string.Equals(other.ParentId?.ToString(), categoryId, StringComparison.OrdinalIgnoreCase)))
+                {
+                    continue;
+                }
+
+                categories.Remove(category);
+                categoriesById.Remove(categoryId);
+                candidates.Remove(categoryId);
+                removed++;
+                progress = true;
+            }
+        }
+
+        return removed;
     }
 
     private static string ResolveMapName(KeyMap map, Dictionary<string, string> localeData, string languageCode)

@@ -23,16 +23,16 @@ public sealed class ModConfig
 
     /// <summary>
     ///     Adds the map name to the top of the item description as well. Off by default: the name prefix already
-    ///     carries the map, and the header is a rich text line, so it reads as "the item changed colour".
+    ///     carries the map. The header is plain bold text, no colour markup is used anywhere in this mod.
     /// </summary>
     [JsonPropertyName("addDescriptionHeader")]
     public bool AddDescriptionHeader { get; set; } = false;
 
     /// <summary>
-    ///     Format of the description header. {map} is replaced with the localized map name.
+    ///     Format of the description header, plain text / bold only. {map} is replaced with the localized map name.
     /// </summary>
     [JsonPropertyName("descriptionHeader")]
-    public string DescriptionHeader { get; set; } = "<color=#00cccc><b>{map}</b></color>";
+    public string DescriptionHeader { get; set; } = "<b>{map}</b>";
 
     /// <summary>
     ///     Keeps keycards (electronic keys) in the same per map groups as normal keys when true. When false
@@ -73,10 +73,4 @@ public sealed class ModConfig
     /// </summary>
     [JsonPropertyName("electronicCategoryId")]
     public string ElectronicCategoryId { get; set; } = "5c518ed586f774119a772aee";
-
-    /// <summary>
-    ///     Colour of the generated categories, the game expects an empty string for "no colour".
-    /// </summary>
-    [JsonPropertyName("categoryColor")]
-    public string CategoryColor { get; set; } = string.Empty;
 }

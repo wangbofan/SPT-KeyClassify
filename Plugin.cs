@@ -7,6 +7,7 @@ using SPTarkov.Server.Core.Helpers.Profile;
 using SPTarkov.Server.Core.Helpers.Server;
 using SPTarkov.Server.Core.Models.Spt.Mod;
 using SPTarkov.Server.Core.Models.Spt.Tables;
+using SPTarkov.Server.Core.Services.Ragfair;
 
 namespace KeyClassify;
 
@@ -27,7 +28,7 @@ public record ModMetadata : IModMetadata
     public SemanticVersioning.Version Version { get; init; } =
         new(typeof(ModMetadata).Assembly.GetName().Version?.ToString(3) ?? "0.0.0");
 
-    public SemanticVersioning.Range SptVersion { get; init; } = new("~4.1.0");
+    public SemanticVersioning.Range SptVersion { get; init; } = new("~5.0.1");
 
     public bool HasPrepatcher { get; init; }
 
@@ -51,7 +52,8 @@ public class KeyClassifyPlugin(
     ModHelper modHelper,
     TemplateTable templateTable,
     LocaleTable localeTable,
-    HandbookHelper handbookHelper) : IOnLoad
+    HandbookHelper handbookHelper,
+    RagfairLevelService ragfairLevelService) : IOnLoad
 {
     private const string LogPrefix = "[KeyClassify]";
 
@@ -111,7 +113,7 @@ public class KeyClassifyPlugin(
         }
 
         // Whatever happened above, the handbook now differs from the copy SPT may have cached while loading.
-        HandbookCacheRefresher.Refresh(handbookHelper, logger);
+        HandbookCacheRefresher.Refresh(handbookHelper, ragfairLevelService, logger);
 
         return Task.CompletedTask;
     }

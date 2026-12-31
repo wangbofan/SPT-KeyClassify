@@ -1,0 +1,43 @@
+name: Repo metadata
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/repo-meta.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  meta:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Update description and topics
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -uo pipefail
+          mkdir -p "$RUNNER_TEMP/out"
+          {
+            echo "== gh repo edit"
+            gh repo edit --description "SPT 5.0 钥匙按地图分类模组：手册 / 跳蚤市场把 253 把钥匙归入 13 张地图 + 未知，名称加【地图】前缀，无染色" --add-topic spt-5-0 2>&1
+            echo "edit_exit=$?"
+            echo "== gh api repo"
+            gh api "repos/${GITHUB_REPOSITORY}" --jq '{description: .description, topics: .topics}' 2>&1 || true
+          } | tee "$RUNNER_TEMP/out/meta.log"
+          cp "$RUNNER_TEMP/out/meta.log" meta-status.log
+
+      - name: Report
+        if: always()
+        run: |
+          set -euo pipefail
+          if [ -f "$RUNNER_TEMP/out/meta.log" ]; then cp "$RUNNER_TEMP/out/meta.log" meta-status.log; else echo "(no meta.log)" > meta-status.log; fi
+          echo "triggered by ${GITHUB_SHA}" >> meta-status.log
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f meta-status.log
+          git commit -q -m "meta status" || true
+          git push origin HEAD:meta-status --force
